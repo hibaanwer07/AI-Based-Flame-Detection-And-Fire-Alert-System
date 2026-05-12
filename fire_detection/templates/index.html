@@ -1,0 +1,208 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Flame Detection System</title>
+    <link rel="stylesheet" href="{% static 'css/style.css' %}">
+</head>
+<body>
+    <div class="container">
+        <h1>Real-Time Flame Detection System</h1>
+
+        <div class="controls">
+            <button id="start-btn" onclick="startDetection()">Start Detection</button>
+            <button id="stop-btn" onclick="stopDetection()" disabled>Stop Detection</button>
+        </div>
+
+
+
+        <div class="content">
+            <div class="card video-section">
+                <h2>Live Camera Feed</h2>
+                <img id="video-feed" src="{% url 'camera' %}" alt="Live Camera Feed">
+            </div>
+
+            <div class="card alerts-section">
+                <h2>Detection Alerts</h2>
+                <div id="alerts-list" class="alerts-list">
+                    <!-- Alerts will be populated here -->
+                </div>
+
+                <div class="snapshot-section">
+                    <h3>Latest Snapshot</h3>
+                    <div id="latest-snapshot">
+                        <!-- Latest snapshot will be displayed here -->
+                    </div>
+                </div>
+            </div>
+
+            <div class="card upload-section">
+                <h2>Test Image Upload</h2>
+                <div class="upload-form">
+                    <input type="file" id="image-upload" accept="image/*">
+                    <button onclick="uploadImage()">Upload & Detect</button>
+                </div>
+                <div id="upload-result">
+                    <!-- Upload results will be displayed here -->
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let detectionRunning = false;
+
+        function startDetection() {
+            fetch('{% url "start_detection" %}')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'started') {
+                        detectionRunning = true;
+                        document.getElementById('start-btn').disabled = true;
+                        document.getElementById('stop-btn').disabled = false;
+                        document.getElementById('video-feed').src = '{% url "camera" %}?' + new Date().getTime();
+                    }
+                });
+        }
+
+        function stopDetection() {
+            fetch('{% url "stop_detection" %}')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.status === 'stopped') {
+                        detectionRunning = false;
+                        document.getElementById('start-btn').disabled = false;
+                        document.getElementById('stop-btn').disabled = true;
+                        document.getElementById('video-feed').src = '';
+                    }
+                });
+        }
+
+        function updateAlerts() {
+            fetch('{% url "get_alerts" %}')
+                .then(response => response.json())
+                .then(alerts => {
+                    const alertsList = document.getElementById('alerts-list');
+                    alertsList.innerHTML = '';
+                    alerts.forEach(alert => {
+                        const alertItem = document.createElement('div');
+                        alertItem.className = 'alert-item';
+                        alertItem.innerHTML = `
+                            <span>${alert.timestamp} - ${alert.class} (${(alert.confidence * 100).toFixed(1)}%)</span>
+                        `;
+                        alertsList.appendChild(alertItem);
+                    });
+                });
+
+            fetch('{% url "get_latest_snapshot" %}')
+                .then(response => response.json())
+                .then(snapshot => {
+                    const snapshotDiv = document.getElementById('latest-snapshot');
+                    if (snapshot.image) {
+                        snapshotDiv.innerHTML = `
+                            <img src="${snapshot.image}" alt="Latest Alert">
+                            <p>${snapshot.class} (${(snapshot.confidence * 100).toFixed(1)}%)</p>
+                        `;
+                    } else {
+                        snapshotDiv.innerHTML = '<p>No recent alerts</p>';
+                    }
+                });
+        }
+
+
+
+        function uploadImage() {
+            const fileInput = document.getElementById('image-upload');
+            const file = fileInput.files[0];
+            if (!file) {
+                alert('Please select an image file first.');
+                return;
+            }
+
+            const formData = new FormData();
+            formData.append('file', file);
+
+            fetch('{% url "upload_image" %}', {
+                method: 'POST',
+                body: formData,
+                headers: {
+                    'X-CSRFToken': getCookie('csrftoken')  // Django CSRF token
+                }
+            })
+            .then(response => response.json())
+            .then(data => {
+                const resultDiv = document.getElementById('upload-result');
+                if (data.error) {
+                    resultDiv.innerHTML = `<p style="color: red;">Error: ${data.error}</p>`;
+                } else {
+                    let html = `<img src="${data.image}" alt="Detection Result">`;
+                    if (data.detections && data.detections.length > 0) {
+                        html += '<div class="detection-info"><h4>Detections:</h4><ul>';
+                        data.detections.forEach(detection => {
+                            html += `<li>${detection.class}: ${(detection.confidence * 100).toFixed(1)}%</li>`;
+                        });
+                        html += '</ul></div>';
+                    } else {
+                        html += '<div class="detection-info"><p>No flames detected.</p></div>';
+                    }
+                    resultDiv.innerHTML = html;
+                }
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                document.getElementById('upload-result').innerHTML = '<p style="color: red;">Error uploading image.</p>';
+            });
+        }
+
+        // Get CSRF token for Django
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        // Update alerts every second
+        setInterval(updateAlerts, 1000);
+
+        function downloadPDF() {
+            fetch('{% url "download_pdf" %}')
+                .then(response => {
+                    if (response.ok) {
+                        return response.blob();
+                    } else {
+                        return response.json().then(data => {
+                            throw new Error(data.error || 'Failed to download PDF');
+                        });
+                    }
+                })
+                .then(blob => {
+                    const url = window.URL.createObjectURL(blob);
+                    const a = document.createElement('a');
+                    a.style.display = 'none';
+                    a.href = url;
+                    a.download = 'fire_detection_report.pdf';
+                    document.body.appendChild(a);
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                    document.body.removeChild(a);
+                })
+                .catch(error => {
+                    alert('Error downloading PDF: ' + error.message);
+                });
+        }
+
+
+    </script>
+</body>
+</html>
